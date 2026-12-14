@@ -1,0 +1,8 @@
+{
+  "name": "mrdigital RxScan — Prescription Scanner",
+  "short_name": "RxScan",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#09111e",
+  "theme_color": "#10b981"
+}
