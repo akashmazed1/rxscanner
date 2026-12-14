@@ -1,0 +1,1043 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#09111e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>mrdigital RxScan — AI Prescription Scanner</title>
+  <link rel="manifest" id="pwa-manifest" href="#" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #09111e;
+      color: #e2e8f0;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .glass-panel {
+      background: rgba(15, 23, 42, 0.88);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.15);
+    }
+    .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 9999px; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col overflow-x-hidden">
+
+  <!-- Header -->
+  <header class="sticky top-0 z-30 glass-panel border-b border-slate-800 px-3 sm:px-6 py-2.5">
+    <div class="max-w-7xl mx-auto flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 via-teal-500 to-cyan-500 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+          <i data-lucide="scan-text" class="w-5 h-5 text-white"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-1.5">
+            <span class="font-bold text-base sm:text-lg tracking-tight text-white">mrdigital RxScan</span>
+            <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">AI OCR</span>
+          </div>
+          <p class="text-[11px] text-slate-400 hidden sm:block">Smart Prescription Scanner &amp; Medicine Schedule</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="btn-history-toggle" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center gap-1.5">
+          <i data-lucide="history" class="w-3.5 h-3.5 text-cyan-400"></i>
+          <span>Saved (<span id="saved-count">0</span>)</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Medical Safety Banner -->
+  <div class="bg-amber-500/10 border-b border-amber-500/25 px-3 sm:px-6 py-2 text-[11px] text-amber-200 text-center">
+    <strong>সতর্কতা:</strong> AI/OCR হাতের লেখা পড়তে ভুল করতে পারে। কোনো ওষুধ সেবনের আগে অবশ্যই রেজিস্টার্ড ডাক্তার বা ফার্মাসিস্টের সাথে যাচাই করুন।
+  </div>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+    <!-- Left Column: Camera / Upload & Image Enhancer -->
+    <section class="lg:col-span-5 flex flex-col gap-3">
+
+      <!-- Capture Controls -->
+      <div class="glass-panel rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5">
+          <button id="btn-open-cam" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1.5">
+            <i data-lucide="camera" class="w-3.5 h-3.5"></i> Camera
+          </button>
+          <button id="btn-snap-cam" class="hidden px-3 py-1.5 rounded-xl text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white flex items-center gap-1.5">
+            <i data-lucide="aperture" class="w-3.5 h-3.5"></i> Capture
+          </button>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <label for="rx-file-input" class="cursor-pointer px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center gap-1.5">
+            <i data-lucide="upload" class="w-3.5 h-3.5 text-cyan-400"></i> Upload Photo
+          </label>
+          <input id="rx-file-input" type="file" accept="image/*" class="hidden" />
+          <button id="btn-demo-rx" class="px-2.5 py-1.5 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300">
+            Demo Rx
+          </button>
+        </div>
+      </div>
+
+      <!-- Preview Canvas / Video -->
+      <div class="relative glass-panel rounded-2xl p-2 bg-black/60 min-h-[280px] flex items-center justify-center overflow-hidden">
+        <video id="cam-video" playsinline autoplay muted class="hidden max-h-[380px] rounded-xl object-contain"></video>
+        <canvas id="rx-canvas" class="max-w-full max-h-[380px] rounded-xl bg-slate-950 object-contain"></canvas>
+
+        <div id="rx-empty" class="absolute inset-0 flex flex-col items-center justify-center text-center p-5 bg-slate-950/80">
+          <div class="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mb-2.5">
+            <i data-lucide="file-text" class="w-6 h-6 text-emerald-400"></i>
+          </div>
+          <p class="text-xs sm:text-sm font-semibold text-white">প্রেসক্রিপশনের ছবি তুলুন বা আপলোড করুন</p>
+          <p class="text-[11px] text-slate-400 mt-1">অথবা "Demo Rx" বাটনে ক্লিক করে টেস্ট করুন।</p>
+        </div>
+      </div>
+
+      <!-- Scan Engine & Document Enhancer -->
+      <div class="glass-panel rounded-2xl p-3.5 flex flex-col gap-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold text-slate-200">Scan Engine</span>
+          <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+            <input id="enhance-doc-toggle" type="checkbox" checked class="accent-emerald-500" />
+            <span>Auto Contrast Enhance</span>
+          </label>
+        </div>
+
+        <select id="scan-engine-select" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100">
+          <option value="tesseract">Offline Free OCR (Tesseract.js — Printed Text)</option>
+          <option value="gemini">Gemini AI Vision (Handwritten Rx — API Key)</option>
+        </select>
+
+        <div id="rx-gemini-box" class="hidden flex flex-col gap-1.5 bg-slate-900/90 border border-emerald-500/30 rounded-xl p-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-semibold text-emerald-300">Google AI Studio Key (Handwriting)</span>
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="text-[10px] text-cyan-400 hover:underline">Get Free Key</a>
+          </div>
+          <input id="rx-gemini-key" type="password" placeholder="Paste AIza... API Key"
+            class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100" />
+        </div>
+
+        <button id="btn-scan-now" class="w-full py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2">
+          <i data-lucide="scan" class="w-4 h-4"></i> <span id="scan-btn-label">Scan Prescription Now</span>
+        </button>
+
+        <div id="ocr-progress-wrap" class="hidden flex flex-col gap-1">
+          <div class="flex justify-between text-[11px] text-cyan-300">
+            <span id="ocr-status-text">Initializing OCR...</span>
+            <span id="ocr-pct-text">0%</span>
+          </div>
+          <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <div id="ocr-progress-bar" class="h-full bg-emerald-500 transition-all" style="width: 0%"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Column: Parsed Medicines, Daily Schedule & Raw Text -->
+    <section class="lg:col-span-7 flex flex-col gap-3">
+
+      <!-- Patient / Doctor Header Info -->
+      <div class="glass-panel rounded-2xl p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div>
+          <label class="text-[10px] uppercase text-slate-400 block">Doctor / Chamber</label>
+          <input id="meta-doctor" type="text" placeholder="Dr. Name" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 mt-0.5" />
+        </div>
+        <div>
+          <label class="text-[10px] uppercase text-slate-400 block">Patient Name</label>
+          <input id="meta-patient" type="text" placeholder="Patient Name" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 mt-0.5" />
+        </div>
+        <div>
+          <label class="text-[10px] uppercase text-slate-400 block">Date</label>
+          <input id="meta-date" type="text" placeholder="DD/MM/YYYY" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 mt-0.5" />
+        </div>
+      </div>
+
+      <!-- Medicine Cards List -->
+      <div class="glass-panel rounded-2xl p-3.5 flex-1 flex flex-col gap-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+            <i data-lucide="pill" class="w-4 h-4"></i> Detected Medicines (<span id="med-count">0</span>)
+          </h3>
+          <div class="flex items-center gap-1.5">
+            <button id="btn-add-med" class="px-2.5 py-1 rounded-lg text-[11px] bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">+ Add Medicine</button>
+            <button id="btn-read-all" class="px-2.5 py-1 rounded-lg text-[11px] bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-500/40 text-indigo-200 flex items-center gap-1">
+              <i data-lucide="volume-2" class="w-3 h-3"></i> Read Aloud
+            </button>
+            <button id="btn-save-rx" class="px-2.5 py-1 rounded-lg text-[11px] bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Save Rx</button>
+            <button id="btn-export-csv" class="px-2.5 py-1 rounded-lg text-[11px] bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300">Export CSV</button>
+          </div>
+        </div>
+
+        <div id="med-list" class="flex flex-col gap-2 max-h-80 overflow-y-auto scrollbar-thin pr-1">
+          <div class="text-xs text-slate-500 py-8 text-center">প্রেসক্রিপশন স্ক্যান করলে এখানে ওষুধের তালিকা ও খাওয়ার নিয়ম দেখাবে।</div>
+        </div>
+
+        <!-- Daily Schedule Summary (Morning / Noon / Night) -->
+        <div id="schedule-summary" class="hidden pt-2.5 border-t border-slate-800 grid grid-cols-3 gap-2 text-[11px]">
+          <div class="bg-amber-500/10 border border-amber-500/25 rounded-xl p-2">
+            <div class="font-semibold text-amber-300 mb-1">সকাল (Morning)</div>
+            <div id="sched-morning" class="text-slate-300 space-y-0.5"></div>
+          </div>
+          <div class="bg-cyan-500/10 border border-cyan-500/25 rounded-xl p-2">
+            <div class="font-semibold text-cyan-300 mb-1">দুপুর (Noon)</div>
+            <div id="sched-noon" class="text-slate-300 space-y-0.5"></div>
+          </div>
+          <div class="bg-indigo-500/10 border border-indigo-500/25 rounded-xl p-2">
+            <div class="font-semibold text-indigo-300 mb-1">রাত (Night)</div>
+            <div id="sched-night" class="text-slate-300 space-y-0.5"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Automatic & Manual Medicine Alarms -->
+      <div class="glass-panel rounded-2xl p-3.5 flex flex-col gap-2.5 border border-amber-500/25">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+            <i data-lucide="alarm-clock" class="w-4 h-4"></i> Medicine Alarms (Auto &amp; Manual)
+          </h3>
+          <div class="flex items-center gap-1.5">
+            <button id="btn-auto-alarms" class="px-2.5 py-1 rounded-lg text-[11px] bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 text-amber-200 font-medium">Auto-Set from Rx</button>
+            <button id="btn-add-alarm" class="px-2.5 py-1 rounded-lg text-[11px] bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">+ Custom Alarm</button>
+            <button id="btn-enable-notif" class="px-2.5 py-1 rounded-lg text-[11px] bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300">Allow Notif</button>
+          </div>
+        </div>
+        <div id="alarm-list" class="flex flex-col gap-2">
+          <div class="text-xs text-slate-500 py-3 text-center">প্রেসক্রিপশন স্ক্যান করলে স্বয়ংক্রিয়ভাবে অ্যালার্ম সেট হবে, অথবা + Custom Alarm দিয়ে সময় ঠিক করুন।</div>
+        </div>
+      </div>
+
+      <!-- Raw OCR Text (Editable + Re-parse) -->
+      <div class="glass-panel rounded-2xl p-3 flex flex-col gap-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-slate-400">Raw Extracted Text (এডিট করে Re-Parse করতে পারবেন)</span>
+          <button id="btn-reparse" class="px-2.5 py-1 rounded-lg text-[11px] bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700">Re-Parse Text</button>
+        </div>
+        <textarea id="raw-ocr-text" rows="4"
+          class="w-full bg-slate-950/80 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+          placeholder="স্ক্যান করা টেক্সট এখানে দেখা যাবে..."></textarea>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- Saved History Drawer Modal -->
+  <div id="history-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="glass-panel rounded-2xl max-w-lg w-full p-4 border border-slate-700 flex flex-col gap-3 max-h-[80vh]">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-bold text-white">Saved Prescriptions</h3>
+        <button id="close-history-btn" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div id="history-list" class="flex-1 overflow-y-auto scrollbar-thin flex flex-col gap-2"></div>
+    </div>
+  </div>
+
+  <!-- Active Alarm Ringing Modal -->
+  <div id="alarm-ring-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="glass-panel rounded-2xl max-w-sm w-full p-5 border-2 border-amber-400 shadow-2xl text-center flex flex-col gap-3">
+      <div class="w-14 h-14 mx-auto rounded-full bg-amber-500/20 border border-amber-400 flex items-center justify-center animate-bounce">
+        <i data-lucide="bell-ring" class="w-7 h-7 text-amber-300"></i>
+      </div>
+      <h3 id="ring-title" class="text-base font-bold text-white">ওষুধ খাওয়ার সময় হয়েছে!</h3>
+      <p id="ring-meds" class="text-xs text-amber-200 leading-relaxed"></p>
+      <div class="flex gap-2 pt-2">
+        <button id="btn-snooze-alarm" class="flex-1 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Snooze 5m</button>
+        <button id="btn-dismiss-alarm" class="flex-1 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white">Taken / Dismiss</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden fixed bottom-5 right-5 z-50 bg-slate-900 border border-emerald-500/40 text-slate-100 text-xs px-4 py-2.5 rounded-xl shadow-xl"></div>
+
+  <script>
+    (function setupPWA() {
+      try {
+        const manifest = {
+          name: "mrdigital RxScan — Prescription Scanner",
+          short_name: "RxScan",
+          start_url: ".",
+          display: "standalone",
+          background_color: "#09111e",
+          theme_color: "#10b981"
+        };
+        const blob = new Blob([JSON.stringify(manifest)], { type: "application/json" });
+        document.getElementById("pwa-manifest").href = URL.createObjectURL(blob);
+      } catch (_) {}
+    })();
+
+    const videoEl = document.getElementById("cam-video");
+    const canvas = document.getElementById("rx-canvas");
+    const ctx = canvas.getContext("2d");
+    const emptyEl = document.getElementById("rx-empty");
+    const rawTextEl = document.getElementById("raw-ocr-text");
+    const medListEl = document.getElementById("med-list");
+
+    const state = {
+      stream: null,
+      hasImage: false,
+      medicines: [],
+      savedRx: [],
+      alarms: [],
+      lastRungMinute: "",
+      ringInterval: null,
+      activeRingingAlarm: null,
+      geminiKey: ""
+    };
+
+    try {
+      state.savedRx = JSON.parse(localStorage.getItem("mrdigital_saved_rx") || "[]");
+      state.geminiKey = localStorage.getItem("mrdigital_rx_gemini_key") || "";
+      state.alarms = JSON.parse(localStorage.getItem("mrdigital_rx_alarms") || "[]");
+    } catch (_) {}
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.remove("hidden");
+      clearTimeout(t._timer);
+      t._timer = setTimeout(() => t.classList.add("hidden"), 3200);
+    }
+
+    function updateSavedCount() {
+      document.getElementById("saved-count").textContent = state.savedRx.length;
+    }
+
+    function drawImageToCanvas(imgSource) {
+      const maxW = 1400;
+      const w = imgSource.videoWidth || imgSource.width;
+      const h = imgSource.videoHeight || imgSource.height;
+      const scale = Math.min(1, maxW / w);
+      canvas.width = Math.round(w * scale);
+      canvas.height = Math.round(h * scale);
+      ctx.save();
+      if (document.getElementById("enhance-doc-toggle").checked) {
+        ctx.filter = "contrast(135%) grayscale(100%) brightness(108%)";
+      }
+      ctx.drawImage(imgSource, 0, 0, canvas.width, canvas.height);
+      ctx.restore();
+      state.hasImage = true;
+      emptyEl.classList.add("hidden");
+      canvas.classList.remove("hidden");
+      videoEl.classList.add("hidden");
+    }
+
+    // Open Back Camera
+    document.getElementById("btn-open-cam").addEventListener("click", async () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast("ক্যামেরা চালাতে HTTPS (GitHub Pages) বা Android APK ব্যবহার করুন।");
+        return;
+      }
+      try {
+        if (state.stream) state.stream.getTracks().forEach(t => t.stop());
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+        state.stream = stream;
+        videoEl.srcObject = stream;
+        await videoEl.play();
+        videoEl.classList.remove("hidden");
+        canvas.classList.add("hidden");
+        emptyEl.classList.add("hidden");
+        document.getElementById("btn-snap-cam").classList.remove("hidden");
+        showToast("ক্যামেরা চালু হয়েছে — প্রেসক্রিপশনের সামনে ধরে Capture চাপুন।");
+      } catch (err) {
+        showToast("ক্যামেরা চালু করা যায়নি: " + (err.name || "Permission denied"));
+      }
+    });
+
+    document.getElementById("btn-snap-cam").addEventListener("click", () => {
+      if (!state.stream) return;
+      drawImageToCanvas(videoEl);
+      state.stream.getTracks().forEach(t => t.stop());
+      state.stream = null;
+      document.getElementById("btn-snap-cam").classList.add("hidden");
+      showToast("ছবি তোলা হয়েছে! এবার Scan Prescription Now চাপুন।");
+    });
+
+    document.getElementById("rx-file-input").addEventListener("change", (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const img = new Image();
+      img.onload = () => {
+        drawImageToCanvas(img);
+        URL.revokeObjectURL(img.src);
+        showToast("প্রেসক্রিপশন লোড হয়েছে — Scan Now চাপুন।");
+      };
+      img.src = URL.createObjectURL(f);
+    });
+
+    // Draw a clear Sample Prescription for instant testing
+    document.getElementById("btn-demo-rx").addEventListener("click", () => {
+      canvas.width = 900;
+      canvas.height = 680;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, 900, 680);
+      ctx.fillStyle = "#0f172a";
+      ctx.font = "bold 26px sans-serif";
+      ctx.fillText("Dr. Mahmudul Hasan, MBBS, FCPS", 40, 55);
+      ctx.font = "16px sans-serif";
+      ctx.fillText("Patient: Md. Rahim Uddin   |   Date: 14/12/2026", 40, 90);
+      ctx.strokeStyle = "#94a3b3";
+      ctx.beginPath(); ctx.moveTo(40, 110); ctx.lineTo(860, 110); ctx.stroke();
+
+      ctx.font = "bold 24px sans-serif";
+      ctx.fillText("Rx", 40, 155);
+
+      const lines = [
+        "1. Tab. Napa Extend 665mg   ---  1+0+1  (After Meal) - 5 Days",
+        "2. Cap. Sergel 20mg         ---  1+0+1  (Before Meal) - 14 Days",
+        "3. Tab. Fexo 120mg          ---  0+0+1  (At Night) - 10 Days",
+        "4. Syp. Adovas 100ml        ---  2+2+2  (After Meal) - 7 Days"
+      ];
+      ctx.font = "20px monospace";
+      lines.forEach((ln, idx) => ctx.fillText(ln, 50, 215 + idx * 70));
+
+      state.hasImage = true;
+      emptyEl.classList.add("hidden");
+      canvas.classList.remove("hidden");
+      videoEl.classList.add("hidden");
+      showToast("Demo Prescription লোড হয়েছে — Scan Now চাপুন!");
+    });
+
+    // Bangladesh MedEx Medicine Database & Fuzzy Handwriting Matcher
+    const MEDEX_DB = [
+      { brand: "Napa", form: "Tab", strength: "500mg", generic: "Paracetamol", company: "Beximco" },
+      { brand: "Napa Extra", form: "Tab", strength: "500mg+65mg", generic: "Paracetamol + Caffeine", company: "Beximco" },
+      { brand: "Napa Extend", form: "Tab", strength: "665mg", generic: "Paracetamol", company: "Beximco" },
+      { brand: "Ace", form: "Tab", strength: "500mg", generic: "Paracetamol", company: "Square" },
+      { brand: "Ace Plus", form: "Tab", strength: "500mg+65mg", generic: "Paracetamol + Caffeine", company: "Square" },
+      { brand: "Sergel", form: "Cap", strength: "20mg", generic: "Esomeprazole", company: "Healthcare" },
+      { brand: "Sergel 40", form: "Cap", strength: "40mg", generic: "Esomeprazole", company: "Healthcare" },
+      { brand: "Seclo", form: "Cap", strength: "20mg", generic: "Omeprazole", company: "Square" },
+      { brand: "Losectil", form: "Cap", strength: "20mg", generic: "Omeprazole", company: "Eskayef" },
+      { brand: "Maxpro", form: "Tab", strength: "20mg", generic: "Esomeprazole", company: "Renata" },
+      { brand: "Pantonix", form: "Tab", strength: "20mg", generic: "Pantoprazole", company: "Incepta" },
+      { brand: "Finix", form: "Tab", strength: "20mg", generic: "Rabeprazole", company: "Opsonin" },
+      { brand: "Fexo", form: "Tab", strength: "120mg", generic: "Fexofenadine", company: "Square" },
+      { brand: "Fexo 180", form: "Tab", strength: "180mg", generic: "Fexofenadine", company: "Square" },
+      { brand: "Alatrol", form: "Tab", strength: "10mg", generic: "Cetirizine", company: "Square" },
+      { brand: "Tofen", form: "Tab", strength: "1mg", generic: "Ketotifen", company: "Beximco" },
+      { brand: "Monas", form: "Tab", strength: "10mg", generic: "Montelukast", company: "ACME" },
+      { brand: "Montair", form: "Tab", strength: "10mg", generic: "Montelukast", company: "Incepta" },
+      { brand: "Zimax", form: "Tab", strength: "500mg", generic: "Azithromycin", company: "Square" },
+      { brand: "Azithrocin", form: "Tab", strength: "500mg", generic: "Azithromycin", company: "Beximco" },
+      { brand: "Ciprocin", form: "Tab", strength: "500mg", generic: "Ciprofloxacin", company: "Square" },
+      { brand: "Cef-3", form: "Cap", strength: "200mg", generic: "Cefixime", company: "Square" },
+      { brand: "Cefim-3", form: "Cap", strength: "200mg", generic: "Cefixime", company: "Healthcare" },
+      { brand: "Moxacil", form: "Cap", strength: "500mg", generic: "Amoxicillin", company: "Square" },
+      { brand: "Fimoxyl", form: "Cap", strength: "500mg", generic: "Amoxicillin", company: "Incepta" },
+      { brand: "Amodis", form: "Tab", strength: "400mg", generic: "Metronidazole", company: "Square" },
+      { brand: "Filmet", form: "Tab", strength: "400mg", generic: "Metronidazole", company: "Square" },
+      { brand: "Omidon", form: "Tab", strength: "10mg", generic: "Domperidone", company: "Incepta" },
+      { brand: "Motigut", form: "Tab", strength: "10mg", generic: "Domperidone", company: "Square" },
+      { brand: "Algin", form: "Tab", strength: "50mg", generic: "Tiemonium Methylsulphate", company: "Renata" },
+      { brand: "Viset", form: "Tab", strength: "50mg", generic: "Tiemonium Methylsulphate", company: "Square" },
+      { brand: "Amdocal", form: "Tab", strength: "5mg", generic: "Amlodipine", company: "Beximco" },
+      { brand: "Bizoran", form: "Tab", strength: "5/20mg", generic: "Amlodipine + Olmesartan", company: "Beximco" },
+      { brand: "Osartil", form: "Tab", strength: "50mg", generic: "Losartan Potassium", company: "Incepta" },
+      { brand: "Camlodin", form: "Tab", strength: "5mg", generic: "Amlodipine", company: "Square" },
+      { brand: "Comet", form: "Tab", strength: "500mg", generic: "Metformin", company: "Square" },
+      { brand: "Atova", form: "Tab", strength: "10mg", generic: "Atorvastatin", company: "Beximco" },
+      { brand: "Rosuva", form: "Tab", strength: "10mg", generic: "Rosuvastatin", company: "Square" },
+      { brand: "Clopid", form: "Tab", strength: "75mg", generic: "Clopidogrel", company: "Square" },
+      { brand: "Ecosprin", form: "Tab", strength: "75mg", generic: "Aspirin", company: "ACME" },
+      { brand: "Calbo-D", form: "Tab", strength: "500mg+200IU", generic: "Calcium + Vitamin D3", company: "Square" },
+      { brand: "Neuro-B", form: "Tab", strength: "100+200+200", generic: "Vitamin B1+B6+B12", company: "Square" },
+      { brand: "Bextram Gold", form: "Tab", strength: "Multivitamin", generic: "Multivitamin & Mineral", company: "Beximco" },
+      { brand: "Ceevit", form: "Tab", strength: "250mg", generic: "Vitamin C", company: "Square" },
+      { brand: "Tory", form: "Tab", strength: "90mg", generic: "Etoricoxib", company: "Square" },
+      { brand: "Rolac", form: "Tab", strength: "10mg", generic: "Ketorolac", company: "Renata" },
+      { brand: "Adovas", form: "Syp", strength: "100ml", generic: "Herbal Cough Syrup", company: "Square" },
+      { brand: "Tuska", form: "Syp", strength: "100ml", generic: "Guaifenesin + Dextromethorphan", company: "Square" },
+      { brand: "Entacyd Plus", form: "Syp", strength: "200ml", generic: "Antacid + Simethicone", company: "Square" },
+      { brand: "Orsaline-N", form: "Powder", strength: "10.25g", generic: "ORS", company: "SMC" }
+    ];
+
+    function levenshtein(a, b) {
+      const m = a.length, n = b.length;
+      const dp = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
+      for (let i = 0; i <= m; i++) dp[i][0] = i;
+      for (let j = 0; j <= n; j++) dp[0][j] = j;
+      for (let i = 1; i <= m; i++) {
+        for (let j = 1; j <= n; j++) {
+          dp[i][j] = a[i - 1] === b[j - 1]
+            ? dp[i - 1][j - 1]
+            : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
+        }
+      }
+      return dp[m][n];
+    }
+
+    function matchMedEx(rawName) {
+      const cleaned = rawName
+        .replace(/^(Tab\.?|Cap\.?|Syp\.?|Inj\.?|Drop|Cream|Gel|Oint\.?)\s*/i, "")
+        .replace(/\d+\s*(mg|ml|mcg|g|iu)/gi, "")
+        .replace(/[^a-zA-Z0-9\s-]/g, "")
+        .trim()
+        .toLowerCase();
+      if (!cleaned) return null;
+
+      let best = null;
+      let bestScore = 0;
+      for (const item of MEDEX_DB) {
+        const b = item.brand.toLowerCase();
+        const g = item.generic.toLowerCase();
+        const distB = levenshtein(cleaned, b);
+        const maxLen = Math.max(cleaned.length, b.length);
+        let score = 1 - distB / Math.max(1, maxLen);
+        if (b.startsWith(cleaned) || cleaned.startsWith(b)) score = Math.max(score, 0.85);
+        if (g.includes(cleaned) && cleaned.length >= 4) score = Math.max(score, 0.78);
+        if (score > bestScore) {
+          bestScore = score;
+          best = item;
+        }
+      }
+      if (best && bestScore >= 0.48) {
+        return {
+          ...best,
+          confidence: Math.round(bestScore * 100),
+          medexUrl: `https://medex.com.bd/search?search=${encodeURIComponent(best.brand)}`
+        };
+      }
+      return {
+        brand: rawName,
+        generic: "Unverified — Check on MedEx",
+        company: "",
+        confidence: 0,
+        medexUrl: `https://medex.com.bd/search?search=${encodeURIComponent(cleaned || rawName)}`
+      };
+    }
+
+    // Smart Dosage & Medicine Parser
+    function decodeDoseText(doseStr) {
+      const d = doseStr.trim().toUpperCase();
+      if (/1\s*[+-]\s*0\s*[+-]\s*1/.test(d) || d === "BD") return { morning: true, noon: false, night: true, bn: "সকালে ১টি ও রাতে ১টি" };
+      if (/1\s*[+-]\s*1\s*[+-]\s*1/.test(d) || d === "TDS") return { morning: true, noon: true, night: true, bn: "সকাল, দুপুর ও রাতে ১টি করে" };
+      if (/0\s*[+-]\s*0\s*[+-]\s*1/.test(d) || d === "HS") return { morning: false, noon: false, night: true, bn: "শুধু রাতে ১টি" };
+      if (/1\s*[+-]\s*0\s*[+-]\s*0/.test(d) || d === "OD") return { morning: true, noon: false, night: false, bn: "শুধু সকালে ১টি" };
+      if (/2\s*[+-]\s*2\s*[+-]\s*2/.test(d)) return { morning: true, noon: true, night: true, bn: "সকাল, দুপুর ও রাতে ২ চামচ করে" };
+      return { morning: true, noon: false, night: false, bn: doseStr };
+    }
+
+    function parsePrescriptionText(text) {
+      const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
+      const meds = [];
+
+      lines.forEach(line => {
+        if (/^dr\.?/i.test(line)) {
+          document.getElementById("meta-doctor").value = line;
+          return;
+        }
+        const patMatch = line.match(/patient\s*:\s*([^|]+)/i);
+        if (patMatch) document.getElementById("meta-patient").value = patMatch[1].trim();
+        const dateMatch = line.match(/\b(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})\b/);
+        if (dateMatch) document.getElementById("meta-date").value = dateMatch[1];
+
+        const isMedLine = /^(?:\d+[.)]\s*)?(Tab\.?|Cap\.?|Syp\.?|Inj\.?|Drop|Cream|Gel|Oint\.?)/i.test(line)
+          || /(\d\s*[+-]\s*\d\s*[+-]\s*\d)/.test(line);
+
+        if (isMedLine) {
+          const doseMatch = line.match(/(\d\s*[+-]\s*\d\s*[+-]\s*\d|\bBD\b|\bTDS\b|\bOD\b|\bHS\b)/i);
+          const dose = doseMatch ? doseMatch[1].replace(/\s+/g, "") : "1+0+1";
+          const meal = /before\s*meal|\bAC\b|আগে/i.test(line)
+            ? "খাবার আগে (Before Meal)"
+            : (/after\s*meal|\bPC\b|পরে/i.test(line) ? "খাবার পরে (After Meal)" : "নির্দেশনা অনুযায়ী");
+          const durMatch = line.match(/(\d+\s*(?:days?|weeks?|months?|দিন|মাস))/i);
+          const duration = durMatch ? durMatch[1] : "৭ দিন";
+
+          let name = line
+            .replace(/^\d+[.)]\s*/, "")
+            .replace(/[-–—]{2,}.*$/, "")
+            .replace(/\(.*?\)/g, "")
+            .replace(/(\d\s*[+-]\s*\d\s*[+-]\s*\d.*$)/, "")
+            .trim();
+          if (!name) name = line;
+
+          const decoded = decodeDoseText(dose);
+          const medex = matchMedEx(name);
+          const finalName = (medex && medex.confidence >= 55) ? `${medex.form}. ${medex.brand} ${medex.strength}` : name;
+          meds.push({ name: finalName, rawName: name, dose, meal, duration, medex, ...decoded });
+        }
+      });
+
+      state.medicines = meds;
+      renderMedicines();
+    }
+
+    function renderMedicines() {
+      document.getElementById("med-count").textContent = state.medicines.length;
+      if (!state.medicines.length) {
+        medListEl.innerHTML = `<div class="text-xs text-slate-500 py-8 text-center">কোনো ওষুধ শনাক্ত হয়নি — টেক্সট এডিট করে Re-Parse চাপুন অথবা + Add Medicine ব্যবহার করুন।</div>`;
+        document.getElementById("schedule-summary").classList.add("hidden");
+        return;
+      }
+
+      medListEl.innerHTML = state.medicines.map((m, idx) => `
+        <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-3 flex flex-col gap-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <input data-med-name="${idx}" type="text" value="${m.name.replace(/"/g, "&quot;")}"
+              class="med-name-inp font-semibold text-xs sm:text-sm text-white bg-transparent border-b border-transparent focus:border-emerald-500 focus:outline-none flex-1" />
+            <div class="flex items-center gap-1.5">
+              <button data-speak-med="${idx}" class="speak-med-btn px-2 py-1 rounded-lg text-[11px] bg-indigo-600/25 hover:bg-indigo-600/40 text-indigo-200">Listen</button>
+              <button data-del-med="${idx}" class="del-med-btn px-2 py-1 rounded-lg text-[11px] bg-rose-600/15 hover:bg-rose-600/30 text-rose-300">Delete</button>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-[11px]">
+            <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold">${m.dose} (${m.bn})</span>
+            <span class="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300">${m.meal}</span>
+            <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300">${m.duration}</span>
+            ${m.medex ? `<span class="px-2 py-0.5 rounded bg-violet-500/20 text-violet-200">${m.medex.generic}${m.medex.company ? " • " + m.medex.company : ""}${m.medex.confidence ? " (" + m.medex.confidence + "% MedEx)" : ""}</span>` : ""}
+            ${m.medex ? `<a href="${m.medex.medexUrl}" target="_blank" rel="noopener" class="px-2 py-0.5 rounded bg-teal-600/25 hover:bg-teal-600/40 text-teal-200 border border-teal-500/30">Verify on MedEx ↗</a>` : ""}
+          </div>
+        </div>
+      `).join("");
+
+      medListEl.querySelectorAll(".med-name-inp").forEach(inp => {
+        inp.addEventListener("input", (e) => {
+          state.medicines[parseInt(e.target.dataset.medName, 10)].name = e.target.value;
+          updateScheduleSummary();
+        });
+      });
+      medListEl.querySelectorAll(".del-med-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.medicines.splice(parseInt(btn.dataset.delMed, 10), 1);
+          renderMedicines();
+        });
+      });
+      medListEl.querySelectorAll(".speak-med-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const m = state.medicines[parseInt(btn.dataset.speakMed, 10)];
+          speakText(`${m.name}, ${m.bn}, ${m.meal}, ${m.duration}`);
+        });
+      });
+
+      updateScheduleSummary();
+      autoGenerateAlarmsFromMedicines(false);
+    }
+
+    function updateScheduleSummary() {
+      const box = document.getElementById("schedule-summary");
+      if (!state.medicines.length) { box.classList.add("hidden"); return; }
+      box.classList.remove("hidden");
+      const mList = state.medicines.filter(m => m.morning).map(m => `<div>• ${m.name}</div>`).join("") || "<div>—</div>";
+      const nList = state.medicines.filter(m => m.noon).map(m => `<div>• ${m.name}</div>`).join("") || "<div>—</div>";
+      const niList = state.medicines.filter(m => m.night).map(m => `<div>• ${m.name}</div>`).join("") || "<div>—</div>";
+      document.getElementById("sched-morning").innerHTML = mList;
+      document.getElementById("sched-noon").innerHTML = nList;
+      document.getElementById("sched-night").innerHTML = niList;
+    }
+
+    function speakText(text) {
+      if (window.AndroidTTS) {
+        window.AndroidTTS.speak(text, "bn-BD", 0.95, 1.0);
+        return;
+      }
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = "bn-BD";
+        u.rate = 0.95;
+        window.speechSynthesis.speak(u);
+      } else {
+        showToast(text);
+      }
+    }
+
+    // Run OCR (Tesseract.js or Gemini Vision)
+    document.getElementById("btn-scan-now").addEventListener("click", async () => {
+      if (!state.hasImage) {
+        showToast("প্রথমে প্রেসক্রিপশনের ছবি তুলুন, আপলোড করুন অথবা Demo Rx চাপুন।");
+        return;
+      }
+      const engine = document.getElementById("scan-engine-select").value;
+      const progWrap = document.getElementById("ocr-progress-wrap");
+      const progBar = document.getElementById("ocr-progress-bar");
+      const statusTxt = document.getElementById("ocr-status-text");
+      const pctTxt = document.getElementById("ocr-pct-text");
+
+      progWrap.classList.remove("hidden");
+
+      if (engine === "gemini") {
+        const key = (document.getElementById("rx-gemini-key").value || state.geminiKey || "").trim();
+        if (!key) {
+          showToast("Gemini Vision ব্যবহার করতে Google AI Studio API Key দিন।");
+          progWrap.classList.add("hidden");
+          return;
+        }
+        statusTxt.textContent = "Analyzing handwriting with Gemini AI...";
+        pctTxt.textContent = "50%";
+        progBar.style.width = "50%";
+        try {
+          const b64 = canvas.toDataURL("image/jpeg", 0.9).split(",")[1];
+          const prompt = `Read this medical prescription image. Return ONLY valid JSON with fields: {"doctor":"","patient":"","date":"","rawText":"","medicines":[{"name":"","dose":"1+0+1","meal":"Before Meal or After Meal","duration":""}]}`;
+          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType: "image/jpeg", data: b64 } }] }]
+            })
+          });
+          const data = await res.json();
+          const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+          const jsonMatch = txt.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            const parsed = JSON.parse(jsonMatch[0]);
+            document.getElementById("meta-doctor").value = parsed.doctor || "";
+            document.getElementById("meta-patient").value = parsed.patient || "";
+            document.getElementById("meta-date").value = parsed.date || "";
+            rawTextEl.value = parsed.rawText || txt;
+            state.medicines = (parsed.medicines || []).map(m => {
+              const medex = matchMedEx(m.name || "");
+              const finalName = (medex && medex.confidence >= 55) ? `${medex.form}. ${medex.brand} ${medex.strength}` : m.name;
+              return {
+                name: finalName,
+                rawName: m.name,
+                dose: m.dose || "1+0+1",
+                meal: m.meal || "নির্দেশনা অনুযায়ী",
+                duration: m.duration || "৭ দিন",
+                medex,
+                ...decodeDoseText(m.dose || "1+0+1")
+              };
+            });
+            renderMedicines();
+            pctTxt.textContent = "100%";
+            progBar.style.width = "100%";
+            statusTxt.textContent = "Completed!";
+            showToast("Gemini AI সফলভাবে প্রেসক্রিপশন পড়েছে!");
+          } else {
+            rawTextEl.value = txt;
+            parsePrescriptionText(txt);
+          }
+        } catch (err) {
+          showToast("Gemini API ত্রুটি: " + err.message);
+        }
+        return;
+      }
+
+      // Offline Tesseract.js OCR
+      if (!window.Tesseract) {
+        showToast("OCR লাইব্রেরি লোড হয়নি।");
+        return;
+      }
+      try {
+        statusTxt.textContent = "Scanning prescription...";
+        const res = await window.Tesseract.recognize(canvas, "eng", {
+          logger: (m) => {
+            if (m.status === "recognizing text") {
+              const p = Math.round((m.progress || 0) * 100);
+              progBar.style.width = p + "%";
+              pctTxt.textContent = p + "%";
+            } else {
+              statusTxt.textContent = m.status || "Processing...";
+            }
+          }
+        });
+        const text = (res?.data?.text || "").trim();
+        rawTextEl.value = text;
+        parsePrescriptionText(text);
+        statusTxt.textContent = "Scan Complete";
+        pctTxt.textContent = "100%";
+        progBar.style.width = "100%";
+        showToast("প্রেসক্রিপশন স্ক্যান সম্পন্ন হয়েছে!");
+      } catch (err) {
+        showToast("OCR ত্রুটি: " + err.message);
+      }
+    });
+
+    document.getElementById("scan-engine-select").addEventListener("change", (e) => {
+      document.getElementById("rx-gemini-box").classList.toggle("hidden", e.target.value !== "gemini");
+    });
+    const rxKeyInp = document.getElementById("rx-gemini-key");
+    if (state.geminiKey) rxKeyInp.value = state.geminiKey;
+    rxKeyInp.addEventListener("input", (e) => {
+      state.geminiKey = e.target.value.trim();
+      try { localStorage.setItem("mrdigital_rx_gemini_key", state.geminiKey); } catch (_) {}
+    });
+
+    document.getElementById("btn-reparse").addEventListener("click", () => {
+      parsePrescriptionText(rawTextEl.value);
+      showToast("টেক্সট থেকে ওষুধের তালিকা আপডেট হয়েছে!");
+    });
+
+    document.getElementById("btn-add-med").addEventListener("click", () => {
+      state.medicines.push({
+        name: "New Medicine",
+        dose: "1+0+1",
+        meal: "খাবার পরে (After Meal)",
+        duration: "৭ দিন",
+        morning: true, noon: false, night: true, bn: "সকালে ১টি ও রাতে ১টি"
+      });
+      renderMedicines();
+    });
+
+    document.getElementById("btn-read-all").addEventListener("click", () => {
+      if (!state.medicines.length) { showToast("পড়ার মতো কোনো ওষুধ নেই।"); return; }
+      const full = state.medicines.map(m => `${m.name}, ${m.bn}, ${m.meal}`).join("। ");
+      speakText(full);
+    });
+
+    document.getElementById("btn-save-rx").addEventListener("click", () => {
+      if (!state.medicines.length && !rawTextEl.value.trim()) {
+        showToast("সেভ করার আগে স্ক্যান করুন।");
+        return;
+      }
+      const entry = {
+        id: Date.now(),
+        doctor: document.getElementById("meta-doctor").value || "Doctor",
+        patient: document.getElementById("meta-patient").value || "Patient",
+        date: document.getElementById("meta-date").value || new Date().toLocaleDateString(),
+        medicines: state.medicines,
+        raw: rawTextEl.value
+      };
+      state.savedRx.unshift(entry);
+      try { localStorage.setItem("mrdigital_saved_rx", JSON.stringify(state.savedRx.slice(0, 25))); } catch (_) {}
+      function saveAlarms() {
+      try { localStorage.setItem("mrdigital_rx_alarms", JSON.stringify(state.alarms)); } catch (_) {}
+    }
+
+    function autoGenerateAlarmsFromMedicines(forceNotify = true) {
+      if (!state.medicines.length) return;
+      const morningMeds = state.medicines.filter(m => m.morning).map(m => m.name);
+      const noonMeds = state.medicines.filter(m => m.noon).map(m => m.name);
+      const nightMeds = state.medicines.filter(m => m.night).map(m => m.name);
+
+      const hasBefore = state.medicines.some(m => (m.meal || "").includes("আগে"));
+      const slots = [];
+      if (morningMeds.length) slots.push({ id: "auto_morning", label: "সকাল (Morning)", time: hasBefore ? "07:30" : "08:30", meds: morningMeds.join(", "), enabled: true });
+      if (noonMeds.length) slots.push({ id: "auto_noon", label: "দুপুর (Noon)", time: hasBefore ? "13:00" : "14:00", meds: noonMeds.join(", "), enabled: true });
+      if (nightMeds.length) slots.push({ id: "auto_night", label: "রাত (Night)", time: hasBefore ? "21:00" : "22:00", meds: nightMeds.join(", "), enabled: true });
+
+      // Preserve user's manually edited time for auto slots if already present
+      const existingById = Object.fromEntries(state.alarms.map(a => [a.id, a]));
+      const customAlarms = state.alarms.filter(a => !a.id.startsWith("auto_"));
+      const mergedAuto = slots.map(s => existingById[s.id]
+        ? { ...s, time: existingById[s.id].time, enabled: existingById[s.id].enabled }
+        : s
+      );
+      state.alarms = [...mergedAuto, ...customAlarms];
+      saveAlarms();
+      renderAlarms();
+      if (forceNotify) showToast("প্রেসক্রিপশন অনুযায়ী অ্যালার্ম অটো-সেট হয়েছে!");
+    }
+
+    function renderAlarms() {
+      const listEl = document.getElementById("alarm-list");
+      if (!state.alarms.length) {
+        listEl.innerHTML = `<div class="text-xs text-slate-500 py-3 text-center">প্রেসক্রিপশন স্ক্যান করলে স্বয়ংক্রিয়ভাবে অ্যালার্ম সেট হবে, অথবা + Custom Alarm দিয়ে সময় ঠিক করুন।</div>`;
+        return;
+      }
+      listEl.innerHTML = state.alarms.map((a, idx) => `
+        <div class="bg-slate-900/90 border ${a.enabled ? "border-amber-500/40" : "border-slate-800"} rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 flex-1 min-w-[180px]">
+            <input data-alarm-toggle="${idx}" type="checkbox" ${a.enabled ? "checked" : ""} class="alarm-toggle w-4 h-4 accent-amber-400 cursor-pointer" />
+            <input data-alarm-time="${idx}" type="time" value="${a.time}"
+              class="alarm-time-inp bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs font-bold text-amber-300 focus:outline-none focus:border-amber-400" />
+            <div class="min-w-0 flex-1">
+              <input data-alarm-label="${idx}" type="text" value="${a.label.replace(/"/g, "&quot;")}"
+                class="alarm-label-inp text-xs font-semibold text-white bg-transparent border-b border-transparent focus:border-amber-400 focus:outline-none w-full" />
+              <div class="text-[11px] text-slate-400 truncate">${a.meds || "Medicine Reminder"}</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button data-test-alarm="${idx}" class="test-alarm-btn px-2 py-1 rounded-lg text-[11px] bg-amber-500/20 hover:bg-amber-500/30 text-amber-200">Test</button>
+            <button data-del-alarm="${idx}" class="del-alarm-btn px-2 py-1 rounded-lg text-[11px] bg-rose-600/15 hover:bg-rose-600/30 text-rose-300">Del</button>
+          </div>
+        </div>
+      `).join("");
+
+      listEl.querySelectorAll(".alarm-toggle").forEach(cb => {
+        cb.addEventListener("change", (e) => {
+          const idx = parseInt(e.target.dataset.alarmToggle, 10);
+          state.alarms[idx].enabled = e.target.checked;
+          saveAlarms();
+          renderAlarms();
+        });
+      });
+      listEl.querySelectorAll(".alarm-time-inp").forEach(inp => {
+        inp.addEventListener("change", (e) => {
+          const idx = parseInt(e.target.dataset.alarmTime, 10);
+          state.alarms[idx].time = e.target.value;
+          saveAlarms();
+          showToast(`অ্যালার্মের সময় ${e.target.value}-এ সেট হয়েছে`);
+        });
+      });
+      listEl.querySelectorAll(".alarm-label-inp").forEach(inp => {
+        inp.addEventListener("input", (e) => {
+          const idx = parseInt(e.target.dataset.alarmLabel, 10);
+          state.alarms[idx].label = e.target.value;
+          saveAlarms();
+        });
+      });
+      listEl.querySelectorAll(".test-alarm-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          triggerAlarmRing(state.alarms[parseInt(btn.dataset.testAlarm, 10)]);
+        });
+      });
+      listEl.querySelectorAll(".del-alarm-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.alarms.splice(parseInt(btn.dataset.delAlarm, 10), 1);
+          saveAlarms();
+          renderAlarms();
+        });
+      });
+    }
+
+    function playChimeTone() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+        [523.25, 659.25, 783.99].forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, now + i * 0.16);
+          gain.gain.setValueAtTime(0.16, now + i * 0.16);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.16 + 0.35);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + i * 0.16);
+          osc.stop(now + i * 0.16 + 0.36);
+        });
+      } catch (_) {}
+    }
+
+    function triggerAlarmRing(alarm) {
+      if (!alarm) return;
+      state.activeRingingAlarm = alarm;
+      document.getElementById("ring-title").textContent = `${alarm.label} — ওষুধের সময়!`;
+      document.getElementById("ring-meds").textContent = alarm.meds || "আপনার নির্ধারিত ওষুধ সেবন করুন।";
+      document.getElementById("alarm-ring-modal").classList.remove("hidden");
+
+      playChimeTone();
+      clearInterval(state.ringInterval);
+      state.ringInterval = setInterval(playChimeTone, 2400);
+      speakText(`ওষুধ খাওয়ার সময় হয়েছে। ${alarm.meds || ""}`);
+
+      if ("Notification" in window && Notification.permission === "granted") {
+        try {
+          new Notification("mrdigital RxScan — Medicine Alarm", { body: `${alarm.label}: ${alarm.meds}` });
+        } catch (_) {}
+      }
+    }
+
+    function stopAlarmRing() {
+      clearInterval(state.ringInterval);
+      document.getElementById("alarm-ring-modal").classList.add("hidden");
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    }
+
+    document.getElementById("btn-dismiss-alarm").addEventListener("click", stopAlarmRing);
+    document.getElementById("btn-snooze-alarm").addEventListener("click", () => {
+      const al = state.activeRingingAlarm;
+      stopAlarmRing();
+      if (al) {
+        const d = new Date(Date.now() + 5 * 60000);
+        const hh = String(d.getHours()).padStart(2, "0");
+        const mm = String(d.getMinutes()).padStart(2, "0");
+        al.time = `${hh}:${mm}`;
+        saveAlarms();
+        renderAlarms();
+        showToast(`অ্যালার্ম ৫ মিনিটের জন্য (${al.time}) স্নুজ হয়েছে।`);
+      }
+    });
+
+    document.getElementById("btn-auto-alarms").addEventListener("click", () => autoGenerateAlarmsFromMedicines(true));
+    document.getElementById("btn-add-alarm").addEventListener("click", () => {
+      const medsSummary = state.medicines.map(m => m.name).join(", ") || "Custom Medicine";
+      state.alarms.push({
+        id: "custom_" + Date.now(),
+        label: "কাস্টম অ্যালার্ম",
+        time: "10:00",
+        meds: medsSummary,
+        enabled: true
+      });
+      saveAlarms();
+      renderAlarms();
+      showToast("নতুন অ্যালার্ম যোগ হয়েছে — সময় পরিবর্তন করে নিন।");
+    });
+
+    document.getElementById("btn-enable-notif").addEventListener("click", async () => {
+      if (!("Notification" in window)) {
+        showToast("এই ব্রাউজারে নোটিফিকেশন সমর্থিত নয়।");
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      showToast(perm === "granted" ? "অ্যালার্ম নোটিফিকেশন চালু হয়েছে!" : "নোটিফিকেশন পারমিশন দেওয়া হয়নি।");
+    });
+
+    // Background minute checker
+    setInterval(() => {
+      const now = new Date();
+      const hhmm = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+      if (hhmm === state.lastRungMinute) return;
+      const due = state.alarms.find(a => a.enabled && a.time === hhmm);
+      if (due) {
+        state.lastRungMinute = hhmm;
+        triggerAlarmRing(due);
+      }
+    }, 10000);
+
+    renderAlarms();
+    updateSavedCount();
+      showToast("প্রেসক্রিপশন সেভ হয়েছে!");
+    });
+
+    document.getElementById("btn-export-csv").addEventListener("click", () => {
+      if (!state.medicines.length) { showToast("এক্সপোর্ট করার জন্য কোনো ওষুধ নেই।"); return; }
+      const rows = [["Medicine", "Dose", "Schedule (BN)", "Meal Timing", "Duration"]];
+      state.medicines.forEach(m => rows.push([m.name, m.dose, m.bn, m.meal, m.duration]));
+      const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "prescription-medicines.csv";
+      a.click();
+      showToast("CSV ডাউনলোড হয়েছে!");
+    });
+
+    // History Modal
+    const histModal = document.getElementById("history-modal");
+    document.getElementById("btn-history-toggle").addEventListener("click", () => {
+      const list = document.getElementById("history-list");
+      list.innerHTML = state.savedRx.length
+        ? state.savedRx.map((r, i) => `
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between gap-2">
+            <div>
+              <div class="text-xs font-semibold text-white">${r.patient} — ${r.doctor}</div>
+              <div class="text-[11px] text-slate-400">${r.date} • ${r.medicines.length} medicines</div>
+            </div>
+            <button data-load-rx="${i}" class="load-rx-btn px-2.5 py-1 rounded-lg text-xs bg-emerald-600 text-white">Load</button>
+          </div>
+        `).join("")
+        : `<div class="text-xs text-slate-500 text-center py-6">কোনো সেভ করা প্রেসক্রিপশন নেই।</div>`;
+      list.querySelectorAll(".load-rx-btn").forEach(b => {
+        b.addEventListener("click", () => {
+          const item = state.savedRx[parseInt(b.dataset.loadRx, 10)];
+          document.getElementById("meta-doctor").value = item.doctor;
+          document.getElementById("meta-patient").value = item.patient;
+          document.getElementById("meta-date").value = item.date;
+          rawTextEl.value = item.raw || "";
+          state.medicines = item.medicines || [];
+          renderMedicines();
+          histModal.classList.add("hidden");
+        });
+      });
+      histModal.classList.remove("hidden");
+    });
+    document.getElementById("close-history-btn").addEventListener("click", () => histModal.classList.add("hidden"));
+
+    updateSavedCount();
+    if (window.lucide) window.lucide.createIcons();
+  </script>
+</body>
+</html>
