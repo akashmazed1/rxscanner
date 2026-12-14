@@ -112,8 +112,9 @@
         </div>
 
         <select id="scan-engine-select" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100">
+          <option value="handwriting" selected>✍️ Handwriting AI Engine (TrOCR — Offline, No Key)</option>
+          <option value="gemini">Gemini AI Vision (Best Handwriting — API Key)</option>
           <option value="tesseract">Offline Free OCR (Tesseract.js — Printed Text)</option>
-          <option value="gemini">Gemini AI Vision (Handwritten Rx — API Key)</option>
         </select>
 
         <div id="rx-gemini-box" class="hidden flex flex-col gap-1.5 bg-slate-900/90 border border-emerald-500/30 rounded-xl p-2.5">
@@ -651,6 +652,163 @@
       }
     }
 
+    // ===== New Handwriting Engine (TrOCR + preprocessing + line segmentation) =====
+    // Offline, no API key: Microsoft TrOCR handwriting transformer runs in-browser.
+    let _trocrPipeline = null;
+    async function loadTrOCR(onProgress) {
+      if (_trocrPipeline) return _trocrPipeline;
+      const { pipeline, env } = await import("https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2");
+      env.allowLocalModels = false;
+      _trocrPipeline = await pipeline("image-to-text", "Xenova/trocr-small-handwritten", {
+        quantized: true,
+        progress_callback: (p) => {
+          if (p.status === "progress" && onProgress) onProgress(Math.round(p.progress || 0));
+        }
+      });
+      return _trocrPipeline;
+    }
+
+    // Upscale + grayscale + contrast stretch; returns {gray canvas, binarized ink mask}
+    function preprocessForOCR(srcCanvas) {
+      const targetW = 1600;
+      const scale = Math.min(2.2, Math.max(1, targetW / srcCanvas.width));
+      const w = Math.round(srcCanvas.width * scale);
+      const h = Math.round(srcCanvas.height * scale);
+      const c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      const cx = c.getContext("2d", { willReadFrequently: true });
+      cx.fillStyle = "#ffffff"; cx.fillRect(0, 0, w, h);
+      cx.imageSmoothingEnabled = true;
+      cx.imageSmoothingQuality = "high";
+      cx.drawImage(srcCanvas, 0, 0, w, h);
+      const img = cx.getImageData(0, 0, w, h);
+      const d = img.data;
+      const gray = new Uint8ClampedArray(w * h);
+      const hist = new Array(256).fill(0);
+      for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+        const g = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) | 0;
+        gray[j] = g; hist[g]++;
+      }
+      // Contrast stretch between 2nd and 98th percentile
+      const total = w * h;
+      let lo = 0, hi = 255, acc = 0;
+      for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= total * 0.02) { lo = v; break; } }
+      acc = 0;
+      for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc >= total * 0.02) { hi = v; break; } }
+      const range = Math.max(1, hi - lo);
+      for (let j = 0; j < gray.length; j++) {
+        gray[j] = Math.max(0, Math.min(255, ((gray[j] - lo) * 255 / range) | 0));
+      }
+      // Adaptive threshold (integral image) -> ink mask (1 = ink)
+      const integral = new Float64Array((w + 1) * (h + 1));
+      for (let y = 0; y < h; y++) {
+        let rowSum = 0;
+        for (let x = 0; x < w; x++) {
+          rowSum += gray[y * w + x];
+          integral[(y + 1) * (w + 1) + x + 1] = integral[y * (w + 1) + x + 1] + rowSum;
+        }
+      }
+      const ink = new Uint8Array(w * h);
+      const win = Math.max(15, Math.round(w / 40) | 1);
+      const half = win >> 1, C = 14;
+      for (let y = 0; y < h; y++) {
+        const y0 = Math.max(0, y - half), y1 = Math.min(h, y + half + 1);
+        for (let x = 0; x < w; x++) {
+          const x0 = Math.max(0, x - half), x1 = Math.min(w, x + half + 1);
+          const sum = integral[y1 * (w + 1) + x1] - integral[y0 * (w + 1) + x1]
+                    - integral[y1 * (w + 1) + x0] + integral[y0 * (w + 1) + x0];
+          const mean = sum / ((x1 - x0) * (y1 - y0));
+          ink[y * w + x] = gray[y * w + x] < mean - C ? 1 : 0;
+        }
+      }
+      // Paint stretched grayscale back to canvas (TrOCR input base)
+      for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+        d[i] = d[i + 1] = d[i + 2] = gray[j]; d[i + 3] = 255;
+      }
+      cx.putImageData(img, 0, 0);
+      return { canvas: c, ink, w, h };
+    }
+
+    // Split page into handwritten text lines via horizontal projection
+    function segmentLines(pre) {
+      const { ink, w, h } = pre;
+      const rowInk = new Int32Array(h);
+      for (let y = 0; y < h; y++) {
+        let n = 0;
+        const off = y * w;
+        for (let x = 0; x < w; x++) n += ink[off + x];
+        rowInk[y] = n;
+      }
+      const minInk = Math.max(2, Math.round(w * 0.0015));
+      const bands = [];
+      let start = -1, gap = 0;
+      for (let y = 0; y < h; y++) {
+        if (rowInk[y] >= minInk) {
+          if (start < 0) start = y;
+          gap = 0;
+        } else if (start >= 0) {
+          gap++;
+          if (gap > 8) { bands.push([start, y - gap]); start = -1; gap = 0; }
+        }
+      }
+      if (start >= 0) bands.push([start, h - 1]);
+      const lines = [];
+      for (const [y0, y1] of bands) {
+        const height = y1 - y0 + 1;
+        if (height < 12 || height > h * 0.22) continue;
+        // Horizontal extent of ink in this band
+        let x0 = w, x1 = 0, inkCount = 0;
+        for (let y = y0; y <= y1; y++) {
+          const off = y * w;
+          for (let x = 0; x < w; x++) {
+            if (ink[off + x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; inkCount++; }
+          }
+        }
+        if (x1 <= x0 || inkCount < 40) continue;
+        if ((x1 - x0) < 30) continue;
+        lines.push({ x0, x1, y0, y1 });
+      }
+      return lines.slice(0, 30);
+    }
+
+    function cropLine(pre, line) {
+      const pad = 10;
+      const x0 = Math.max(0, line.x0 - pad), y0 = Math.max(0, line.y0 - pad);
+      const x1 = Math.min(pre.w, line.x1 + pad), y1 = Math.min(pre.h, line.y1 + pad);
+      const c = document.createElement("canvas");
+      c.width = (x1 - x0) + pad * 2;
+      c.height = (y1 - y0) + pad * 2;
+      const cx = c.getContext("2d");
+      cx.fillStyle = "#ffffff"; cx.fillRect(0, 0, c.width, c.height);
+      cx.drawImage(pre.canvas, x0, y0, x1 - x0, y1 - y0, pad, pad, x1 - x0, y1 - y0);
+      return c.toDataURL("image/png");
+    }
+
+    async function runHandwritingEngine(statusTxt, pctTxt, progBar) {
+      statusTxt.textContent = "Handwriting engine loading (first time ~60MB download)...";
+      pctTxt.textContent = "5%"; progBar.style.width = "5%";
+      const ocr = await loadTrOCR((p) => {
+        const pct = 5 + Math.round(p * 0.35);
+        pctTxt.textContent = pct + "%"; progBar.style.width = pct + "%";
+        statusTxt.textContent = "Downloading handwriting model... " + p + "%";
+      });
+      statusTxt.textContent = "Enhancing image & finding text lines...";
+      pctTxt.textContent = "45%"; progBar.style.width = "45%";
+      const pre = preprocessForOCR(canvas);
+      const lines = segmentLines(pre);
+      if (!lines.length) throw new Error("কোনো লেখার লাইন পাওয়া যায়নি — ছবি আরো পরিষ্কার করে তুলুন।");
+      const out = [];
+      for (let i = 0; i < lines.length; i++) {
+        statusTxt.textContent = `Reading handwriting line ${i + 1}/${lines.length}...`;
+        const pct = 45 + Math.round(((i + 1) / lines.length) * 50);
+        pctTxt.textContent = pct + "%"; progBar.style.width = pct + "%";
+        const res = await ocr(cropLine(pre, lines[i]));
+        const text = (res?.[0]?.generated_text || "").trim();
+        if (text) out.push(text);
+      }
+      return out.join("\n");
+    }
+
     // Run OCR (Tesseract.js or Gemini Vision)
     document.getElementById("btn-scan-now").addEventListener("click", async () => {
       if (!state.hasImage) {
@@ -665,6 +823,22 @@
 
       progWrap.classList.remove("hidden");
 
+      if (engine === "handwriting") {
+        try {
+          const text = await runHandwritingEngine(statusTxt, pctTxt, progBar);
+          rawTextEl.value = text;
+          parsePrescriptionText(text);
+          statusTxt.textContent = "Scan Complete";
+          pctTxt.textContent = "100%";
+          progBar.style.width = "100%";
+          showToast("হাতের লেখা পড়া সম্পন্ন হয়েছে!");
+        } catch (err) {
+          statusTxt.textContent = "Handwriting engine error";
+          showToast("Handwriting engine ত্রুটি: " + err.message);
+        }
+        return;
+      }
+
       if (engine === "gemini") {
         const key = (document.getElementById("rx-gemini-key").value || state.geminiKey || "").trim();
         if (!key) {
@@ -677,7 +851,7 @@
         progBar.style.width = "50%";
         try {
           const b64 = canvas.toDataURL("image/jpeg", 0.9).split(",")[1];
-          const prompt = `Read this medical prescription image. Return ONLY valid JSON with fields: {"doctor":"","patient":"","date":"","rawText":"","medicines":[{"name":"","dose":"1+0+1","meal":"Before Meal or After Meal","duration":""}]}`;
+          const prompt = `You are an expert at reading doctors' handwritten prescriptions from Bangladesh. Read every handwritten word carefully, including medicine names (brand names like Napa, Seclo, Ecosprin), strengths (mg), dose patterns (1+0+1, 1+1+1, BD, TDS, OD), meal timing and duration. If a word is unclear, give your best guess from context. Return ONLY valid JSON with fields: {"doctor":"","patient":"","date":"","rawText":"full transcription line by line","medicines":[{"name":"brand + strength","dose":"1+0+1","meal":"Before Meal or After Meal","duration":""}]}`;
           const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -729,7 +903,7 @@
       }
       try {
         statusTxt.textContent = "Scanning prescription...";
-        const res = await window.Tesseract.recognize(canvas, "eng", {
+        const res = await window.Tesseract.recognize(preprocessForOCR(canvas).canvas, "eng", {
           logger: (m) => {
             if (m.status === "recognizing text") {
               const p = Math.round((m.progress || 0) * 100);
